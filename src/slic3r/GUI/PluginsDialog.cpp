@@ -6,6 +6,7 @@
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "OrcaCloudServiceAgent.hpp"
+#include "slic3r/Utils/Errant3DClient.hpp"
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/plugin/PluginConfig.hpp"
 #include "slic3r/plugin/PluginFsUtils.hpp"
@@ -509,20 +510,9 @@ void refresh_plugin_metadata_blocking(bool fetch_cloud)
 
 void open_plugin_hub()
 {
-    std::string cloud_base_url = "https://cloud.orcaslicer.com";
-
-    if (wxGetApp().getAgent()) {
-        auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(wxGetApp().getAgent()->get_cloud_agent());
-        if (orca_agent && !orca_agent->get_cloud_base_url().empty())
-            cloud_base_url = orca_agent->get_cloud_base_url();
-    }
-
-    while (!cloud_base_url.empty() && cloud_base_url.back() == '/')
-        cloud_base_url.pop_back();
-    if (cloud_base_url.empty())
-        cloud_base_url = "https://cloud.orcaslicer.com";
-
-    wxLaunchDefaultBrowser(wxString::FromUTF8(cloud_base_url + "/app/plugins/plugin-hub"));
+    const auto origin = Errant3D::Client::instance().origin();
+    if (!origin.empty())
+        wxLaunchDefaultBrowser(wxString::FromUTF8(origin + "/?community=hub&kind=plugin"));
 }
 
 bool install_local_plugin_package(const boost::filesystem::path& package_file,
@@ -789,7 +779,7 @@ nlohmann::json PluginsDialog::localized_strings() const
         {"config_no_capabilities", _u8L("This plugin exposes no capabilities")},
         {"config_activate", _u8L("Activate this plugin to configure its capabilities")},
         {"invalid_json", _u8L("Invalid JSON")},
-        {"view_on_cloud", _u8L("View on OrcaCloud <a>here</a>")},
+        {"view_on_cloud", _u8L("View on Errant3D <a>here</a>")},
         {"status_activated", _u8L("Activated")},
         {"status_loading", _u8L("Loading")},
         {"status_error", _u8L("Error")},
@@ -801,7 +791,7 @@ nlohmann::json PluginsDialog::localized_strings() const
         {"status_runtime_error_desc", _u8L("This plugin is loaded but a capability reported an error.")},
         {"status_inactive_desc", _u8L("This plugin is inactive. Activate it to install or load it.")},
         {"select_plugin", _u8L("Select a plugin to view its status and details.")},
-        {"orphaned_note", _u8L("Orphaned: This plugin is no longer subscribed or available in OrcaCloud. The local copy remains installed and can still be used.")},
+        {"orphaned_note", _u8L("Orphaned: This plugin is no longer subscribed or available in Errant3D. The local copy remains installed and can still be used.")},
         {"newer_version_note", _u8L("A newer plugin version is available.")},
         {"unauthorized_note", _u8L("Cloud updates are unavailable because this plugin is unauthorized for updates.")},
     };
@@ -1535,17 +1525,10 @@ void PluginsDialog::open_plugin_folder(const PluginDescriptor& plugin)
 
 void PluginsDialog::open_plugin_on_cloud(const std::string& sharing_token)
 {
-    if (sharing_token.empty())
-        return;
-
-    if (!wxGetApp().getAgent())
-        return;
-
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(wxGetApp().getAgent()->get_cloud_agent());
-    if (!orca_agent)
-        return;
-
-    wxLaunchDefaultBrowser(wxString::FromUTF8(orca_agent->get_cloud_base_url() + "/p/" + sharing_token));
+    if (!is_uuid(sharing_token)) return;
+    const auto origin = Errant3D::Client::instance().origin();
+    if (!origin.empty())
+        wxLaunchDefaultBrowser(wxString::FromUTF8(origin + "/?community=" + sharing_token));
 }
 
 void PluginsDialog::open_plugin_hub() { Slic3r::GUI::open_plugin_hub(); }

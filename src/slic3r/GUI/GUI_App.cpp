@@ -18,6 +18,8 @@
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/Errant3DService.hpp"
+#include "slic3r/plugin/CloudPluginService.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
 #include "slic3r/GUI/UserManager.hpp"
@@ -441,7 +443,7 @@ bool is_associate_files(std::wstring extend)
     wchar_t app_path[MAX_PATH];
     ::GetModuleFileNameW(nullptr, app_path, sizeof(app_path));
 
-    std::wstring prog_id             = L" Orca.Slicer.1";
+    std::wstring prog_id             = L"ErrantActions.Errant3D.1";
     std::wstring reg_base            = L"Software\\Classes";
     std::wstring reg_extension       = reg_base + L"\\." + extend;
 
@@ -493,7 +495,7 @@ public:
         bool dark_mode = m_fg_color != wxColour("#6B6A6A");
         wxSize sz  = m_window->GetClientSize();
         BitmapCache bmp_cache;
-        m_logo_bmp = *bmp_cache.load_svg(dark_mode ? "splash_logo_dark" : "splash_logo", sz.GetWidth(), sz.GetHeight());
+        m_logo_bmp = *bmp_cache.load_svg(dark_mode ? "Errant3D_splash_dark" : "Errant3D_splash", sz.GetWidth(), sz.GetHeight());
 
         m_window->Bind(wxEVT_PAINT, &SplashScreen::OnPaint, this);
         m_window->Refresh();
@@ -598,6 +600,9 @@ private:
 #ifdef __linux__
 static void migrate_flatpak_legacy_datadir(const boost::filesystem::path &data_dir_path)
 {
+    // An independent product must not silently adopt another product's profiles.
+    if (std::string(SLIC3R_APP_NAME) != SLIC3R_APP_KEY)
+        return;
     if (!is_running_in_flatpak())
         return; // Not running as a Flatpak, nothing to migrate.
     
@@ -1115,6 +1120,8 @@ void GUI_App::post_init()
         show_network_plugin_download_dialog(false);
     }
 
+    if (!is_gcode_viewer() && preset_bundle)
+        Errant3D::Service::instance().start(*preset_bundle, *app_config);
     // Start preset sync after project opened, otherwise we could have preset change during project opening which could cause crash 
     if (app_config->get("sync_user_preset") == "true") {
         // BBS loading user preset
@@ -2743,16 +2750,10 @@ void GUI_App::init_webview_runtime()
 
 void GUI_App::init_app_config()
 {
-	// Profiles for the alpha are stored into the PrusaSlicer-alpha directory to not mix with the current release.
-    SetAppName(SLIC3R_APP_KEY);
-//	SetAppName(SLIC3R_APP_KEY "-alpha");
-//  SetAppName(SLIC3R_APP_KEY "-beta");
-//	SetAppDisplayName(SLIC3R_APP_NAME);
-
-	// Set the Slic3r data directory at the Slic3r XS module.
-	// Unix: ~/ .Slic3r
-	// Windows : "C:\Users\username\AppData\Roaming\Slic3r" or "C:\Documents and Settings\username\Application Data\Slic3r"
-	// Mac : "~/Library/Application Support/Slic3r"
+    // wxStandardPaths uses the app name for the default profile directory.
+    // APP_KEY remains the compatible config filename and gettext catalog identity.
+    SetAppName(SLIC3R_APP_NAME);
+    SetAppDisplayName(SLIC3R_APP_FULL_NAME);
 
     if (data_dir().empty()) {
 #ifdef __linux__
@@ -2854,6 +2855,7 @@ void GUI_App::init_app_config()
         app_config->set_bool("enable_speed_dial", true);
     if (app_config->get("mcp_port").empty())
         app_config->set("mcp_port", std::to_string(Mcp::kDefaultPort));
+    Errant3D::Service::initialize_privacy(*app_config);
     set_logging_level(Slic3r::level_string_to_boost(app_config->get("log_severity_level")));
 
 }
@@ -2934,6 +2936,7 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    Errant3D::Service::instance().stop();
     destroy_automation();
     stop_http_server();
     stop_sync_user_preset();
@@ -2992,6 +2995,7 @@ int GUI_App::OnExit()
 
 void GUI_App::CleanUp()
 {
+    Errant3D::Service::instance().stop();
     // OnExit() does not run when OnInit() fails, and m_agent is then still set. Stop the check before
     // wxApp::CleanUp() resets wxTheApp, which a result posted from the worker would still be using.
     stop_orca_health_check(m_agent);
@@ -3396,7 +3400,7 @@ bool GUI_App::on_init_inner()
             RichMessageDialog
                 dlg(nullptr,
                     wxString::Format(_L("%s\nDo you want to continue?"), msg),
-                    "OrcaSlicer", wxICON_QUESTION | wxYES_NO);
+                    SLIC3R_APP_NAME, wxICON_QUESTION | wxYES_NO);
             dlg.ShowCheckBox(_L("Remember my choice"));
             if (dlg.ShowModal() != wxID_YES) return false;
 
@@ -3681,7 +3685,7 @@ bool GUI_App::on_init_inner()
     // plugins are discovered even before the network agent is ready.
     const std::string preset_folder = app_config->get("preset_folder");
     if (!preset_folder.empty()) {
-        plugin_mgr.set_cloud_user(preset_folder);
+        plugin_mgr.set_cloud_user(Errant3D::Community::account_namespace());
     }
 
     plugin_mgr.discover_plugins(false, true);
@@ -3700,7 +3704,7 @@ bool GUI_App::on_init_inner()
     if (m_agent && m_agent->is_user_login()) {
         enable_user_preset_folder(true);
         const std::string cloud_user_id = m_agent->get_user_id();
-        plugin_mgr.set_cloud_user(cloud_user_id);
+        plugin_mgr.set_cloud_user(Errant3D::Community::account_namespace());
         // Sync cloud plugin metadata off the UI thread; the network round trips took ~2 s of startup.
         m_startup_cloud_plugin_fetch_thread = Slic3r::create_thread([this, cloud_user_id] {
             std::vector<std::string> not_found, unauthorized;
@@ -3746,7 +3750,14 @@ bool GUI_App::on_init_inner()
                     const bool has_update = std::any_of(descriptors.begin(), descriptors.end(),
                                                         [](const PluginDescriptor& descriptor) { return descriptor.has_update_available(); });
                     if (has_update)
-                        notifications->push_notification(NotificationType::OrcaCloudPluginUpdateAvailable);
+                        notifications->push_notification(NotificationType::OrcaCloudPluginUpdateAvailable,
+                            NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                            _u8L("Updates are available for your Errant3D plugins."), _u8L("More"), [](wxEvtHandler*) {
+                                wxGetApp().CallAfter([] {
+                                    if (!wxGetApp().is_closing()) wxGetApp().open_plugins_dialog();
+                                });
+                                return true;
+                            });
                 }
             };
             // This can run in a splash wxYield() before the main window exists.
@@ -3759,7 +3770,7 @@ bool GUI_App::on_init_inner()
         });
     } else {
         enable_user_preset_folder(false);
-        plugin_mgr.set_cloud_user("");
+        plugin_mgr.set_cloud_user(Errant3D::Community::account_namespace());
     }
 
     // BBS if load user preset failed
@@ -5207,6 +5218,13 @@ void GUI_App::ShowDownNetPluginDlg() {
 
 void GUI_App::ShowUserLogin(bool show, const std::string& provider)
 {
+    if (provider == ORCA_CLOUD_PROVIDER) {
+        if (show) {
+            Errant3D::Service::instance().show_settings(mainframe);
+            Errant3D::Service::instance().notify_account();
+        }
+        return;
+    }
     // Show user Login Dialog for specified cloud
     if (show) {
         try {
@@ -5453,6 +5471,10 @@ void GUI_App::request_login(bool show_user_info, const std::string& provider/* =
 
 void GUI_App::get_login_info(const std::string& provider/* = ORCA_CLOUD_PROVIDER*/)
 {
+    if (provider == ORCA_CLOUD_PROVIDER) {
+        Errant3D::Service::instance().notify_account();
+        return;
+    }
     if (m_agent) {
         if (m_agent->is_user_login(provider)) {
             std::string login_cmd = m_agent->build_login_cmd(provider);
@@ -5564,9 +5586,9 @@ void GUI_App::request_user_logout(const std::string& provider/* = ORCA_CLOUD_PRO
             // A startup fetch still in flight would re-add this user's cloud metadata.
             if (m_startup_cloud_plugin_fetch_thread.joinable())
                 m_startup_cloud_plugin_fetch_thread.join();
-            Slic3r::PluginManager::instance().unload_cloud_plugins();
-            Slic3r::PluginManager::instance().clear_cloud_plugin_metadata();
-            Slic3r::PluginManager::instance().set_cloud_user("");
+            if (!Errant3D::Client::instance().linked()) {
+                Slic3r::PluginManager::instance().set_cloud_user("");
+            }
             preset_bundle->load_user_presets(DEFAULT_USER_FOLDER_NAME, ForwardCompatibilitySubstitutionRule::Enable);
             mainframe->update_side_preset_ui();
 
@@ -5610,11 +5632,13 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 "get_login_info",
                 "get_orca_login_info",
                 "get_bambu_login_info",
+                "get_errant3d_login_info",
             };
             static const std::unordered_set<std::string> stealth_blocked_login_commands = {
                 "homepage_login_or_register",
                 "homepage_orca_login_or_register",
                 "homepage_bambu_login_or_register",
+                "homepage_errant3d_login_or_register",
             };
             if (app_config->get_stealth_mode() && stealth_blocked_info_commands.count(command_str)) {
                 CallAfter([] {
@@ -5636,7 +5660,8 @@ std::string GUI_App::handle_web_request(std::string cmd)
                         if (WebViewPanel* home = WebViewPanel::if_built())
                             home->SendCloudProvidersInfo();
                         // Continue with login
-                        if (command_str == "homepage_login_or_register")
+                        if (command_str == "homepage_login_or_register" ||
+                            command_str == "homepage_errant3d_login_or_register")
                             this->request_login(true);
                         else if (command_str == "homepage_orca_login_or_register")
                             this->request_login(true, ORCA_CLOUD_PROVIDER);
@@ -5646,7 +5671,19 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 });
                 return "";
             }
-            if (command_str.compare("request_project_download") == 0) {
+            if (command_str == "get_errant3d_login_info") {
+                CallAfter([] { Errant3D::Service::instance().notify_account(); });
+            }
+            else if (command_str == "homepage_errant3d_login_or_register") {
+                CallAfter([this] { request_login(true); });
+            }
+            else if (command_str == "homepage_errant3d_logout") {
+                CallAfter([this] { Errant3D::Service::instance().unlink(mainframe); });
+            }
+            else if (command_str == "homepage_open_errant3d") {
+                CallAfter([this] { Errant3D::Service::instance().open_dashboard(mainframe); });
+            }
+            else if (command_str.compare("request_project_download") == 0) {
                 if (root.get_child_optional("data") != boost::none) {
                     pt::ptree data_node = root.get_child("data");
                     boost::optional<std::string> project_id = data_node.get_optional<std::string>("project_id");
@@ -6139,13 +6176,13 @@ void GUI_App::enable_user_preset_folder(bool enable)
         std::string user_id = m_agent->get_user_id();
         app_config->set("preset_folder", user_id);
         GUI::wxGetApp().preset_bundle->update_user_presets_directory(user_id);
-        PluginManager::instance().set_cloud_user(user_id);
+        PluginManager::instance().set_cloud_user(Errant3D::Community::account_namespace());
         m_cloud_delete_queue.start_session(user_id);
     } else {
         BOOST_LOG_TRIVIAL(info) << "preset_folder: set to empty";
         app_config->set("preset_folder", "");
         GUI::wxGetApp().preset_bundle->update_user_presets_directory(DEFAULT_USER_FOLDER_NAME);
-        PluginManager::instance().set_cloud_user("");
+        PluginManager::instance().set_cloud_user(Errant3D::Community::account_namespace());
         m_cloud_delete_queue.start_session("");
     }
 }
@@ -7611,6 +7648,7 @@ void GUI_App::sync_preset(Preset* preset, bool force)
     // only sync user's preset
     if (!m_agent) return;
     if (!preset->is_user()) return;
+    if (Errant3D::Service::private_presets()) return;
 
     auto setting_id = preset->setting_id;
     std::map<std::string, std::string> values_map;
@@ -7759,16 +7797,19 @@ void GUI_App::sync_preset(Preset* preset, bool force)
 
 void GUI_App::update_single_bundle(wxCommandEvent& evt)
 {
-    if (!m_agent || !m_agent->is_user_login()) return;
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    if (!orca_agent) return;
+    if (!Errant3D::Client::instance().linked()) return;
+    const auto identity = Errant3D::Client::instance().identity();
+    const auto account = Errant3D::Community::account_namespace();
 
     const std::string bundle_id = evt.GetString().ToStdString();
+    const auto owner = app_config->get("errant3d_bundle_owner_" + bundle_id);
+    if (!owner.empty() && owner != account) return;
 
     // Fetch the latest bundle data from cloud
     std::map<std::string, std::map<std::string, std::string>> bundle_presets;
     BundleMetadata remote_metadata;
-    int result = orca_agent->get_shared_bundle(bundle_id, &bundle_presets, &remote_metadata);
+    std::string release_id;
+    int result = Errant3D::Community::shared_bundle(bundle_id, bundle_presets, remote_metadata, &release_id);
 
     if (result != 0) {
         BOOST_LOG_TRIVIAL(warning) << "sync_bundle: failed to fetch bundle " << bundle_id << ", result=" << result;
@@ -7776,7 +7817,11 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
     }
 
     // Import the updated bundle on the main thread
-    CallAfter([this, bundle_id, bundle_presets, remote_metadata]() {
+    CallAfter([this, bundle_id, bundle_presets, remote_metadata, identity, account, release_id]() {
+        if (is_closing() || !preset_bundle || !app_config) return;
+        if (!Errant3D::Client::instance().linked() || !(Errant3D::Client::instance().identity() == identity)) return;
+        if (!preset_bundle || preset_bundle->prints.get_edited_preset().is_dirty ||
+            preset_bundle->filaments.get_edited_preset().is_dirty || preset_bundle->printers.get_edited_preset().is_dirty) return;
         if (!is_closing() && preset_bundle && app_config) {
             // Check the presets for any system vendors that need to be installed
             for (auto data : bundle_presets) {
@@ -7786,6 +7831,7 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
             }
             load_pending_vendors();
 
+            if (!Errant3D::Client::instance().linked() || !(Errant3D::Client::instance().identity() == identity)) return;
             preset_bundle->bundles.ReadLock();
             std::string initial_version = preset_bundle->bundles.m_bundles[bundle_id].version;
             preset_bundle->bundles.ReadUnlock();
@@ -7797,6 +7843,24 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
             preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable);
 
             preset_bundle->bundles.WriteUnlock();
+            if (!Errant3D::Community::bundle_installed(*preset_bundle, bundle_id, bundle_presets)) {
+                preset_bundle->bundles.WriteLock();
+                ScopeGuard unlock([this] { preset_bundle->bundles.WriteUnlock(); });
+                auto& metadata = preset_bundle->bundles.m_bundles[bundle_id];
+                metadata.version = initial_version.empty() ? "0.0.0" : initial_version;
+                metadata.update_available = true;
+                metadata.save_to_json(metadata.path);
+                return;
+            }
+            app_config->set("errant3d_bundle_owner_" + bundle_id, account);
+            app_config->save();
+            try {
+                auto session = Errant3D::Client::instance().session(identity);
+                if (!Errant3D::Community::acknowledge_bundle(session, identity, bundle_id, release_id, remote_metadata.version))
+                    BOOST_LOG_TRIVIAL(warning) << "Errant3D bundle installation receipt remains queued";
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << "Errant3D bundle installation receipt failed";
+            }
             
             std::string text = format(_L("%s updated from %s to %s"), remote_metadata.name, initial_version, remote_metadata.version);
             wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
@@ -7824,9 +7888,11 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
     //     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : Update thread sync_bundle function yielded to main thread. 1";
     //     return; // if the main thread acquires the lock at the start of our operations, we will yield
     // }
-    if (!m_agent || !m_agent->is_user_login()) return 0;
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    if (!orca_agent) return 0;
+    if (!Errant3D::Client::instance().linked()) return -1;
+    const auto identity = Errant3D::Client::instance().identity();
+    const auto account = Errant3D::Community::account_namespace();
+    const auto owner = app_config->get("errant3d_bundle_owner_" + bundle_id);
+    if (!owner.empty() && owner != account) return -1;
 
     BOOST_LOG_TRIVIAL(info) << "sync_bundle: checking bundle " << bundle_id << " for updates";
 
@@ -7837,7 +7903,7 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
 
     // if bundle already downloaded, check for updates
     auto bundle_it = preset_bundle->bundles.m_bundles.find(bundle_id);
-    if (bundle_it != preset_bundle->bundles.m_bundles.end()) {
+    if (bundle_it != preset_bundle->bundles.m_bundles.end() && !owner.empty()) {
 
         // Check if remote version is newer using Semver comparison
         auto local_version = Semver::parse(bundle_it->second.version);
@@ -7889,7 +7955,9 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
         // Fetch the latest bundle data from cloud
         std::map<std::string, std::map<std::string, std::string>> bundle_presets;
         BundleMetadata remote_metadata;
-        int result = orca_agent->get_shared_bundle(bundle_id, &bundle_presets, &remote_metadata);
+        std::string release_id;
+        int result = Errant3D::Community::shared_bundle(bundle_id, bundle_presets, remote_metadata, &release_id);
+        if (result == 0 && remote_metadata.version != version) return -1;
 
         if (result != 0) {
             BOOST_LOG_TRIVIAL(warning) << "sync_bundle: failed to fetch bundle " << bundle_id << ", result=" << result;
@@ -7898,7 +7966,11 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
 
         // Import the updated bundle on the main thread
         CallAfter(
-            [this, bundle_id, bundle_presets, remote_metadata, is_new, is_update, ver]() {
+            [this, bundle_id, bundle_presets, remote_metadata, is_new, is_update, ver, identity, account, release_id]() {
+                if (is_closing() || !preset_bundle || !app_config) return;
+                if (!Errant3D::Client::instance().linked() || !(Errant3D::Client::instance().identity() == identity)) return;
+                if (!preset_bundle || preset_bundle->prints.get_edited_preset().is_dirty ||
+                    preset_bundle->filaments.get_edited_preset().is_dirty || preset_bundle->printers.get_edited_preset().is_dirty) return;
                 if (!is_closing() && preset_bundle && app_config) {
                     // Check the presets for any system vendors that need to be installed
                     for (auto data : bundle_presets) {
@@ -7908,6 +7980,7 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
                     }
                     load_pending_vendors();
 
+                    if (!Errant3D::Client::instance().linked() || !(Errant3D::Client::instance().identity() == identity)) return;
                     // if(!preset_bundle->bundles.pauseReads.load()) // check again if we can actually update so as to not block the main thread
                     // {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : CallAfter from sync_bundle function actually updating subscribed presets";
@@ -7917,6 +7990,24 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
                     preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable);
 
                     preset_bundle->bundles.WriteUnlock();
+                    if (!Errant3D::Community::bundle_installed(*preset_bundle, bundle_id, bundle_presets)) {
+                        preset_bundle->bundles.WriteLock();
+                        ScopeGuard unlock([this] { preset_bundle->bundles.WriteUnlock(); });
+                        auto& metadata = preset_bundle->bundles.m_bundles[bundle_id];
+                        metadata.version = ver.empty() ? "0.0.0" : ver;
+                        metadata.update_available = true;
+                        metadata.save_to_json(metadata.path);
+                        return;
+                    }
+                    app_config->set("errant3d_bundle_owner_" + bundle_id, account);
+                    app_config->save();
+                    try {
+                        auto session = Errant3D::Client::instance().session(identity);
+                        if (!Errant3D::Community::acknowledge_bundle(session, identity, bundle_id, release_id, remote_metadata.version))
+                            BOOST_LOG_TRIVIAL(warning) << "Errant3D bundle installation receipt remains queued";
+                    } catch (...) {
+                        BOOST_LOG_TRIVIAL(warning) << "Errant3D bundle installation receipt failed";
+                    }
 
                     if(is_new)
                     {
@@ -7950,17 +8041,19 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
 
 void GUI_App::check_bundle_updates()
 {
-    if (!m_agent || !m_agent->is_user_login()) return;
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    if (!orca_agent) return;
+    if (!Errant3D::Client::instance().linked()) return;
+    const auto identity = Errant3D::Client::instance().identity();
+    const auto account = Errant3D::Community::account_namespace();
 
     BOOST_LOG_TRIVIAL(info) << "check_bundle_updates: checking for bundle updates";
+    try { if (preset_bundle && app_config) Errant3D::Community::retry_bundle_receipts(*preset_bundle, *app_config); }
+    catch (...) { BOOST_LOG_TRIVIAL(warning) << "Errant3D bundle installation receipts remain queued"; }
 
     // Fetch all subscribed bundles from cloud
     std::vector<std::pair<std::string, std::string>> subscribed_bundles;
     std::vector<std::string> notfound;
     std::vector<std::string> unauthorized;
-    int result = orca_agent->get_subscribed_bundles(&subscribed_bundles,notfound,unauthorized);
+    int result = Errant3D::Community::subscribed_bundles(subscribed_bundles);
 
     if (result != 0) {
         BOOST_LOG_TRIVIAL(warning) << "check_bundle_updates: failed to fetch subscribed bundles, result=" << result;
@@ -7989,9 +8082,13 @@ void GUI_App::check_bundle_updates()
     std::map<std::string, BundleMetadata> subscribed_bundle_metadata;
 
     for (const auto& bundle : subscribed_bundles) {
+        if (!(Errant3D::Client::instance().identity() == identity)) return;
+        const auto owner = app_config->get("errant3d_bundle_owner_" + bundle.first);
+        if (!owner.empty() && owner != account) continue;
+        sync_bundle(bundle.first, bundle.second);
         std::map<std::string, std::map<std::string, std::string>> presets;
         BundleMetadata metadata;
-        int preset_result = orca_agent->get_shared_bundle(bundle.first, &presets, &metadata);
+        int preset_result = Errant3D::Community::shared_bundle(bundle.first, presets, metadata);
 
         if (preset_result == 0) {
             subscribed_bundle_presets[bundle.first] = presets;
@@ -8008,12 +8105,15 @@ void GUI_App::check_bundle_updates()
     int bundles_checked = 0;
     int updates_available = 0;
 
+    preset_bundle->bundles.WriteLock();
     for (auto& [bundle_id, local_metadata] : preset_bundle->bundles.m_bundles) {
         // Only check subscribed bundles (those with UUID-style IDs from Orca Cloud)
         // Skip external bundles (those with name+timestamp IDs)
         if (!local_metadata.is_subscribed) {
             continue;
         }
+        const auto owner = app_config->get("errant3d_bundle_owner_" + bundle_id);
+        if (!owner.empty() && owner != account) continue;
 
         // Find corresponding remote metadata
         auto remote_it = subscribed_bundle_metadata.find(bundle_id);
@@ -8021,6 +8121,13 @@ void GUI_App::check_bundle_updates()
             BOOST_LOG_TRIVIAL(info) << "check_bundle_updates: bundle " << bundle_id << " not found in remote subscriptions";
             continue;
         }
+        preset_bundle->bundles.WriteUnlock();
+        if (updates_available)
+            CallAfter([this, identity] {
+                if (!is_closing() && Errant3D::Client::instance().identity() == identity && plater())
+                    plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                        NotificationManager::NotificationLevel::RegularNotificationLevel, _u8L("Errant3D subscribed bundle updates are available."));
+            });
 
         const auto& remote_metadata = remote_it->second;
 
@@ -8054,8 +8161,10 @@ void GUI_App::check_bundle_updates()
 
 bool GUI_App::unsubscribe_bundle(const std::string& id)
 {
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    return orca_agent->unsubscribe_bundle(id);
+    if (!Errant3D::Client::instance().linked()) return false;
+    const auto owner = app_config->get("errant3d_bundle_owner_" + id);
+    if (!owner.empty() && owner != Errant3D::Community::account_namespace()) return false;
+    return Errant3D::Community::unsubscribe(id);
 }
 
 void GUI_App::start_sync_user_preset(bool with_progress_dlg)
@@ -8252,7 +8361,7 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                     }
 
                     // sync subscribed bundles, if orca
-                    if (orca_agent)
+                    if (orca_agent && !Errant3D::Service::private_presets() && !Errant3D::Client::instance().linked())
                     {
                         bundles_to_sync.clear();
                         bundles_synced.clear();
@@ -10516,8 +10625,8 @@ void GUI_App::associate_files(std::wstring extend)
     ::GetModuleFileNameW(nullptr, app_path, sizeof(app_path));
 
     std::wstring prog_path = L"\"" + std::wstring(app_path) + L"\"";
-    std::wstring prog_id = L" Orca.Slicer.1";
-    std::wstring prog_desc = L"OrcaSlicer";
+    std::wstring prog_id = L"ErrantActions.Errant3D.1";
+    std::wstring prog_desc = L"Errant3D";
     std::wstring prog_command = prog_path + L" \"%1\"";
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;
@@ -10543,8 +10652,8 @@ void GUI_App::disassociate_files(std::wstring extend)
     ::GetModuleFileNameW(nullptr, app_path, sizeof(app_path));
 
     std::wstring prog_path = L"\"" + std::wstring(app_path) + L"\"";
-    std::wstring prog_id = L" Orca.Slicer.1";
-    std::wstring prog_desc = L"OrcaSlicer";
+    std::wstring prog_id = L"ErrantActions.Errant3D.1";
+    std::wstring prog_desc = L"Errant3D";
     std::wstring prog_command = prog_path + L" \"%1\"";
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;

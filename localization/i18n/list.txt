@@ -139,6 +139,8 @@ src/slic3r/GUI/RecenterDialog.cpp
 src/slic3r/GUI/BackgroundSlicingProcess.cpp
 src/slic3r/GUI/BedShapeDialog.cpp
 src/slic3r/GUI/BedShapeDialog.hpp
+src/slic3r/GUI/BoxPrintMappingDialog.cpp
+src/slic3r/GUI/PrintOptionsPanel.cpp
 src/slic3r/GUI/ConfigManipulation.cpp
 src/slic3r/GUI/ConfigValueFormatter.cpp
 src/slic3r/GUI/DeviceManager.cpp
@@ -437,3 +439,5 @@ src/slic3r/GUI/TaskManager.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.hpp
 src/slic3r/GUI/Widgets/StepCtrl.cpp
 src/slic3r/GUI/Widgets/WebViewHostDialog.cpp
+src/slic3r/Utils/Errant3D.cpp
+src/slic3r/Utils/Errant3DService.cpp

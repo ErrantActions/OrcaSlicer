@@ -52,6 +52,9 @@
 #include "ElegooLink.hpp"
 #include "3DPrinterOS.hpp"
 #include "Moonraker.hpp"
+#include "Errant3D.hpp"
+#include "Errant3DClient.hpp"
+#include "Errant3DCore.hpp"
 
 namespace fs = boost::filesystem;
 using Slic3r::GUI::PrintHostQueueDialog;
@@ -94,6 +97,7 @@ PrintHost* PrintHost::get_print_host(DynamicPrintConfig *config)
             case htElegooLink: return new ElegooLink(config);
             case ht3DPrinterOS: return new C3DPrinterOS(config);
             case htMoonraker: return new Moonraker(config);
+            case htErrant3D: return new Errant3DHost(config);
             default:          return nullptr;
         }
     } else {
@@ -111,6 +115,13 @@ std::string PrintHost::get_print_host_webui(DynamicPrintConfig* config)
     const auto  host_type     = host_type_opt != nullptr ? host_type_opt->value : htOctoPrint;
 
     switch (host_type) {
+    case htErrant3D:
+        // A private dashboard uses ordinary browser/webview login, never desktop bearer tokens.
+        try {
+            const auto origin = Errant3D::Client::instance().origin();
+            return Errant3D::canonical_origin(config->opt_string("print_host"),
+                       origin.compare(0, 7, "http://") == 0) + "/";
+        } catch (...) { return {}; }
     case htElegooLink: {
         webui_url = ElegooLink::get_print_host_webui(config);
         break;
@@ -239,6 +250,8 @@ struct PrintHostJobQueue::priv
 
     Channel<PrintHostJob> channel_jobs;
     Channel<size_t> channel_cancels;
+    // Guarded by channel_cancels' lock, together with the final cancellation check.
+    std::optional<size_t> non_cancellable_job;
     size_t job_id = 0;
     int prev_progress = -1;
     fs::path source_to_remove;
@@ -372,7 +385,7 @@ void PrintHostJobQueue::priv::progress_fn(Http::Progress progress, bool &cancel)
         return;
     }
 
-    if (channel_cancels.size_hint() > 0) {
+    if (!progress.cancellable || channel_cancels.size_hint() > 0) {
         // Lock both queues
         auto cancels = channel_cancels.lock_rw();
         auto jobs = channel_jobs.lock_rw();
@@ -391,6 +404,10 @@ void PrintHostJobQueue::priv::progress_fn(Http::Progress progress, bool &cancel)
         }
 
         cancels->clear();
+        if (!cancel && !progress.cancellable && non_cancellable_job != job_id) {
+            non_cancellable_job = job_id;
+            emit_info("starting", {});
+        }
     }
 
     if (! cancel) {
@@ -534,7 +551,9 @@ void PrintHostJobQueue::enqueue(PrintHostJob job)
 
 void PrintHostJobQueue::cancel(size_t id)
 {
-    p->channel_cancels.push(id);
+    auto cancels = p->channel_cancels.lock_rw();
+    if (p->non_cancellable_job != id)
+        cancels->push_back(id);
 }
 
 }

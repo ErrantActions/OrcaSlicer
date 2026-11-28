@@ -281,7 +281,7 @@ public:
     bool clear_plugin_error(const std::string& plugin_key);
 
     void fetch_plugins_from_cloud(std::vector<std::string>* out_not_found = nullptr, std::vector<std::string>* out_unauthorized = nullptr);
-    void update_cloud_metadata(const std::vector<PluginDescriptor>& cloud_list);
+    void update_cloud_metadata(const std::vector<PluginDescriptor>& cloud_list, size_t expected_generation = 0);
     void clear_cloud_plugin_metadata();
 
     bool download_and_install_cloud_plugin(const std::string& plugin_key, const std::string& version, std::string& error);
@@ -469,6 +469,7 @@ private:
     mutable std::condition_variable m_discovery_cv;
 
     std::string m_cloud_user_id;
+    size_t m_cloud_generation = 1;
     std::atomic<bool> m_shutting_down{false};
 };
 

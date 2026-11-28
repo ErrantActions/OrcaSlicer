@@ -144,6 +144,7 @@ struct Http::priv
 	size_t limit;
 	std::atomic_bool cancel;
     std::unique_ptr<form_file> putFile;
+    bool isolated_account = false;
 
 	std::thread io_thread;
 	Http::CompleteFn completefn;
@@ -447,7 +448,7 @@ std::string Http::priv::body_size_error()
 
 void Http::priv::http_perform()
 {
-	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, isolated_account ? 0L : 1L);
 	::curl_easy_setopt(curl, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
 	::curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writecb);
 	::curl_easy_setopt(curl, CURLOPT_WRITEDATA, static_cast<void*>(this));
@@ -468,7 +469,7 @@ void Http::priv::http_perform()
 	::curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, static_cast<void*>(this));
 #endif
 
-	::curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
+	::curl_easy_setopt(curl, CURLOPT_VERBOSE, isolated_account ? 0L : 1L);
 
 	if (headerlist != nullptr) {
 		::curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerlist);
@@ -660,6 +661,15 @@ Http& Http::tls_verify(bool enable)
 		::curl_easy_setopt(p->curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
 	}
 	return *this;
+}
+
+Http& Http::isolated_account_transport()
+{
+    tls_verify(true);
+    p->isolated_account = true;
+    ::curl_slist_free_all(p->headerlist);
+    p->headerlist = curl_slist_append(nullptr, "Expect:");
+    return *this;
 }
 
 Http& Http::form_clear() {

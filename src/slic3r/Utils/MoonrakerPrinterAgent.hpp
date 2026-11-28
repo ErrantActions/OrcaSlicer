@@ -113,7 +113,7 @@ protected:
         std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
                                               // Used when it holds two or more; otherwise tray_color is the only one.
         bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
-        std::string tray_info_idx;       // Filament ID (optional)
+        std::string tray_info_idx;       // Filament ID or exact preset name (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
     };
@@ -122,6 +122,9 @@ protected:
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays);
     // Name shown for a filament unit, or empty for the AMS Lite name
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+
+    bool fetch_box_filament_info();
+    bool fetch_standard_filament_info();
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username, const std::string& password, bool use_ssl, const std::string& port);

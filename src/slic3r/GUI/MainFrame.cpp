@@ -110,6 +110,8 @@
 // BBS
 #include "PartPlate.hpp"
 #include "Preferences.hpp"
+#include "slic3r/Utils/Errant3DService.hpp"
+#include "slic3r/Utils/Errant3DClient.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/ProgressDialog.hpp"
 #include "Widgets/StaticBox.hpp"
@@ -398,7 +400,7 @@ static wxIcon main_frame_icon(GUI_App::EAppMode app_mode)
     }
     return wxIcon(path, wxBITMAP_TYPE_ICO);
 #else // _WIN32
-    return wxIcon(Slic3r::var("OrcaSlicer_128px.png"), wxBITMAP_TYPE_PNG);
+    return wxIcon(Slic3r::var("Errant3D_128px.png"), wxBITMAP_TYPE_PNG);
 #endif // _WIN32
 }
 
@@ -518,7 +520,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     default:
     case GUI_App::EAppMode::Editor:
         m_taskbar_icon = std::make_unique<OrcaSlicerTaskBarIcon>(wxTBI_DOCK);
-        m_taskbar_icon->SetIcon(wxIcon(Slic3r::var("OrcaSlicer-mac_256px.ico"), wxBITMAP_TYPE_ICO), "OrcaSlicer");
+        m_taskbar_icon->SetIcon(wxIcon(Slic3r::var("Errant3D.ico"), wxBITMAP_TYPE_ICO), SLIC3R_APP_NAME);
         break;
     case GUI_App::EAppMode::GCodeViewer:
         break;
@@ -3058,6 +3060,9 @@ wxMenu* MainFrame::generate_help_menu()
         [](wxCommandEvent&) { wxGetApp().keyboard_shortcuts(ShortcutContext::Global); });
     // Show Beginner's Tutorial
     append_menu_item(helpMenu, wxID_ANY, _L("Setup Wizard"), _L("Setup Wizard"), [](wxCommandEvent &) {wxGetApp().ShowUserGuide();});
+    append_menu_item(helpMenu, wxID_ANY, _L("Errant3D account and profile sync"),
+        _L("Link an Errant3D account, sync private profiles and open devices"),
+        [this](wxCommandEvent&) { Errant3D::Service::instance().show_settings(this); });
 
     helpMenu->AppendSeparator();
 
@@ -3848,21 +3853,12 @@ void MainFrame::init_menubar_as_editor()
         "", nullptr, []() { return true; }, this);
 
     append_menu_item(
-        top_menu, wxID_ANY, _L("Sync Presets"), _L("Pull and apply the latest presets from OrcaCloud"),
+        top_menu, wxID_ANY, _L("Sync Presets"), _L("Sync saved printer, filament and process profiles with Errant3D"),
         [this](wxCommandEvent&) {
-            if (!wxGetApp().is_user_login()) {
-                MessageDialog info_dlg(this, _L("You must be logged in to sync presets from cloud."),
-                    _L("Sync Presets"), wxOK | wxICON_INFORMATION);
-                info_dlg.ShowModal();
-                return;
-            }
-            if (m_plater)
-                m_plater->get_notification_manager()->push_notification(
-                    into_u8(_L("Syncing presets from cloud\u2026")));
-            wxGetApp().restart_sync_user_preset();
+            Errant3D::Service::instance().sync_now(this);
         }, "", nullptr,
         []() {
-            return wxGetApp().is_user_login() && !wxGetApp().app_config->get_stealth_mode();
+            return Errant3D::Client::instance().linked() && !wxGetApp().app_config->get_stealth_mode();
         }, this);
 
     top_menu->AppendSeparator();
@@ -3952,21 +3948,12 @@ void MainFrame::init_menubar_as_editor()
         "", nullptr, []() { return true; }, this);
 
     append_menu_item(
-        fileMenu, wxID_ANY, _L("Sync Presets"), _L("Pull and apply the latest presets from OrcaCloud"),
+        fileMenu, wxID_ANY, _L("Sync Presets"), _L("Sync saved printer, filament and process profiles with Errant3D"),
         [this](wxCommandEvent&) {
-            if (!wxGetApp().is_user_login()) {
-                MessageDialog info_dlg(this, _L("You must be logged in to sync presets from cloud."),
-                    _L("Sync Presets"), wxOK | wxICON_INFORMATION);
-                info_dlg.ShowModal();
-                return;
-            }
-            if (m_plater)
-                m_plater->get_notification_manager()->push_notification(
-                    into_u8(_L("Syncing presets from cloud\u2026")));
-            wxGetApp().restart_sync_user_preset();
+            Errant3D::Service::instance().sync_now(this);
         }, "", nullptr,
         []() {
-            return wxGetApp().is_user_login() && !wxGetApp().app_config->get_stealth_mode();
+            return Errant3D::Client::instance().linked() && !wxGetApp().app_config->get_stealth_mode();
         }, this);
 
     fileMenu->AppendSeparator();
@@ -5092,7 +5079,7 @@ SettingsDialog::SettingsDialog(MainFrame* mainframe)
         SetIcon(wxIcon(szExeFileName, wxBITMAP_TYPE_ICO));
     }
 #else
-    SetIcon(wxIcon(var("OrcaSlicer_128px.png"), wxBITMAP_TYPE_PNG));
+    SetIcon(wxIcon(var("Errant3D_128px.png"), wxBITMAP_TYPE_PNG));
 #endif // _WIN32
 
     //just hide the Frame on closing

@@ -31,6 +31,8 @@
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <miniz.h>
 #include <OrcaCloudServiceAgent.hpp>
+#include "slic3r/plugin/CloudPluginService.hpp"
+#include "slic3r/Utils/Errant3DCommunity.hpp"
 #include <wx/utils.h>
 
 using json = nlohmann::json;
@@ -127,10 +129,7 @@ bool PresetBundleDialog::CompareVer(const std::string& a, const std::string& b)
 bool PresetBundleDialog::CheckUpdateCloud()
 {
     bool has_update = false;
-    if (!wxGetApp().getAgent() || !wxGetApp().getAgent()->is_user_login())
-        return false;
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(wxGetApp().getAgent()->get_cloud_agent());
-    if (!orca_agent)
+    if (!Errant3D::Client::instance().linked())
         return false;
 
     BOOST_LOG_TRIVIAL(info) << "Preset Bundle Dialog: checking for bundle updates";
@@ -139,7 +138,7 @@ bool PresetBundleDialog::CheckUpdateCloud()
     std::vector<std::pair<std::string, std::string>> subscribed_bundles;
     std::vector<std::string> notfound;
     std::vector<std::string> unauthorized;
-    int result = orca_agent->get_subscribed_bundles(&subscribed_bundles, notfound, unauthorized);
+    int result = Errant3D::Community::subscribed_bundles(subscribed_bundles);
 
     if (result != 0) {
         BOOST_LOG_TRIVIAL(warning) << "Preset Bundle Dialog: failed to fetch subscribed bundles, result=" << result;
@@ -429,13 +428,9 @@ void PresetBundleDialog::OpenBundleOnCloud(const std::string& id)
     if (id.empty())
         return;
 
-    if (!wxGetApp().getAgent())
-        return;
-
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(wxGetApp().getAgent()->get_cloud_agent());
-    if (!orca_agent)
-        return;
-
-    wxLaunchDefaultBrowser(wxString::FromUTF8(orca_agent->get_bundle_url(id)));
+    if (!Errant3D::Community::valid_id(id)) return;
+    const auto origin = Errant3D::Client::instance().origin();
+    if (!origin.empty())
+        wxLaunchDefaultBrowser(wxString::FromUTF8(origin + "/?community=" + id));
 }
 }} // namespace Slic3r::GUI

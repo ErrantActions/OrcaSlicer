@@ -3613,6 +3613,8 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
     {
         LifecycleEventContext ctx;
         ctx.name  = new_name;
+        ctx.source = Preset::get_type_string(m_type);
+        ctx.previous_name = curr_preset.name;
         ctx.msg = preset_existed ? "overwrite" : "new";
         ctx.code = LifecycleEvtCode::Ok;
         fire_lifecycle_event(LifecycleEvent::PresetSaved, ctx);
@@ -3700,6 +3702,8 @@ bool PresetCollection::delete_current_preset()
                 return false;
     }
 
+    const std::string deleted_name = selected.name;
+    const bool notify_deleted = selected.is_user() && !selected.is_external;
     //BBS: add project embedded preset logic and refine is_external
     //if (! selected.is_external && ! selected.is_system) {
     if (! selected.is_system) {
@@ -3719,10 +3723,16 @@ bool PresetCollection::delete_current_preset()
     if (new_selected_idx == m_presets.size())
         for (--new_selected_idx; new_selected_idx > 0 && !m_presets[new_selected_idx].is_visible; --new_selected_idx);
     this->select_preset(new_selected_idx);
+    if (notify_deleted) {
+        LifecycleEventContext ctx;
+        ctx.name = deleted_name;
+        ctx.source = Preset::get_type_string(m_type);
+        fire_lifecycle_event(LifecycleEvent::PresetDeleted, ctx);
+    }
     return true;
 }
 
-bool PresetCollection::delete_preset(const std::string& name, bool force)
+bool PresetCollection::delete_preset(const std::string& name, bool force, bool user_initiated)
 {
     Preset *preset_ptr = this->find_preset(name, false, true);
     if (preset_ptr == nullptr)
@@ -3738,6 +3748,8 @@ bool PresetCollection::delete_preset(const std::string& name, bool force)
     if (!force && !preset.can_overwrite())
         return false;
 
+    const bool notify_deleted = user_initiated && !force && preset.is_user() && !preset.is_external;
+    const std::string deleted_name = preset.name;
     preset.remove_files();
 
     //BBS: add lock logic for sync preset in background
@@ -3746,6 +3758,12 @@ bool PresetCollection::delete_preset(const std::string& name, bool force)
     m_presets.erase(it);
     unlock();
 
+    if (notify_deleted) {
+        LifecycleEventContext ctx;
+        ctx.name = deleted_name;
+        ctx.source = Preset::get_type_string(m_type);
+        fire_lifecycle_event(LifecycleEvent::PresetDeleted, ctx);
+    }
     return true;
 }
 

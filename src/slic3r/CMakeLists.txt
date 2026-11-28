@@ -582,6 +582,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterWebView.hpp
     GUI/PrintHostDialogs.cpp
     GUI/PrintHostDialogs.hpp
+    GUI/BoxPrintMappingDialog.cpp
+    GUI/BoxPrintMappingDialog.hpp
+    GUI/PrintOptionsPanel.cpp
+    GUI/PrintOptionsPanel.hpp
     GUI/PrintOptionsDialog.cpp
     GUI/PrintOptionsDialog.hpp
     GUI/PrivacyUpdateDialog.cpp
@@ -873,6 +877,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/CrealityPrint.hpp
     Utils/CrealityPrintAgent.cpp
     Utils/CrealityPrintAgent.hpp
+    Utils/BoxFilamentSync.cpp
+    Utils/BoxFilamentSync.hpp
+    Utils/BoxPrintMapping.cpp
+    Utils/BoxPrintMapping.hpp
     Utils/CrealityHostDiscovery.cpp
     Utils/CrealityHostDiscovery.hpp
     Utils/Duet.cpp
@@ -932,6 +940,14 @@ set(SLIC3R_GUI_SOURCES
     Utils/BBLNetworkPlugin.hpp
     Utils/Obico.cpp
     Utils/Obico.hpp
+    Utils/Errant3D.cpp
+    Utils/Errant3D.hpp
+    Utils/Errant3DCore.cpp
+    Utils/Errant3DCore.hpp
+    Utils/Errant3DClient.cpp
+    Utils/Errant3DClient.hpp
+    Utils/Errant3DService.cpp
+    Utils/Errant3DService.hpp
     Utils/OctoPrint.cpp
     Utils/OctoPrint.hpp
     Utils/PresetUpdater.cpp

@@ -47,6 +47,8 @@ public:
 		size_t ulnow;     // Bytes uploaded so far
         const std::string& buffer; // reference to buffer containing all data
         double upload_spd{0.0f};
+        // False asks the queue to honor pending cancellation, then close it before starting a print.
+        bool cancellable{true};
 
 		Progress(size_t dltotal, size_t dlnow, size_t ultotal, size_t ulnow, const std::string& buffer) :
 			dltotal(dltotal), dlnow(dlnow), ultotal(ultotal), ulnow(ulnow), buffer(buffer)
@@ -127,6 +129,8 @@ public:
 	// shared client for compatibility with self-signed print hosts; opt in for any
 	// request carrying authentication credentials or sensitive user data.
 	Http& tls_verify(bool enable);
+    // Isolated account transport: verified TLS, no redirects, no inherited headers or curl tracing.
+    Http& isolated_account_transport();
 
 	Http& form_clear();
 	// Add a HTTP multipart form field

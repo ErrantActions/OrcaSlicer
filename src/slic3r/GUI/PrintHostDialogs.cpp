@@ -1,4 +1,7 @@
 #include "PrintHostDialogs.hpp"
+#include "BoxPrintMappingDialog.hpp"
+#include "PrintOptionsPanel.hpp"
+#include "slic3r/Utils/BoxPrintMapping.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -479,8 +482,9 @@ static const char *CONFIG_KEY_GROUP = "printhost_group";
 static const char* CONFIG_KEY_STORAGE = "printhost_storage";
 
 PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUploadActions post_actions, const wxArrayString &groups, const wxArrayString& storage_paths, const wxArrayString& storage_names, bool switch_to_device_tab)
-    : MsgDialog(static_cast<wxWindow*>(wxGetApp().mainframe), _L("Send G-code to printer host"), _L("Upload to Printer Host with the following filename:"), 0) // Set style = 0 to avoid default creation of the "OK" button. 
-                                                                                                                                                               // All buttons will be added later in this constructor 
+    // Buttons are added by init(). This form does not need the message dialog's logo column.
+    : MsgDialog(static_cast<wxWindow*>(wxGetApp().mainframe), _L("Send G-code to printer host"),
+                _L("Upload to Printer Host with the following filename:"), 0, wxNullBitmap, wxEmptyString, false)
     , txt_filename(new wxTextCtrl(this, wxID_ANY))
     , combo_groups(!groups.IsEmpty() ? new wxComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, groups, wxCB_READONLY) : nullptr)
     , combo_storage(storage_names.GetCount() > 1 ? new wxComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, storage_names, wxCB_READONLY) : nullptr)
@@ -495,6 +499,21 @@ PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUplo
     txt_filename->OSXDisableAllSmartSubstitutions();
 #endif
 }
+void PrintHostSendDialog::set_box_print_mapping(const Moonraker& host, const std::vector<BoxPrintTool>& tools,
+                                               const wxString& plate_error)
+{
+    if (!m_box_mapping)
+        m_box_mapping = new BoxPrintMappingPanel(this);
+    m_box_mapping->lookup(host, tools, plate_error);
+}
+
+void PrintHostSendDialog::set_print_options(const Moonraker& host)
+{
+    if (!m_print_options)
+        m_print_options = new PrintOptionsPanel(this);
+    m_print_options->lookup(host);
+}
+
 void PrintHostSendDialog::init()
 {
     const auto& path = m_path;
@@ -508,14 +527,14 @@ void PrintHostSendDialog::init()
     label_dir_hint->Wrap(CONTENT_WIDTH * wxGetApp().em_unit());
 
     content_sizer->Add(txt_filename, 0, wxEXPAND);
-    content_sizer->Add(label_dir_hint);
-    content_sizer->AddSpacer(VERT_SPACING);
+    content_sizer->Add(label_dir_hint, 0, wxTOP, FromDIP(4));
+    content_sizer->AddSpacer(FromDIP(10));
     
     if (combo_groups != nullptr) {
         // Repetier specific: Show a selection of file groups.
         auto *label_group = new wxStaticText(this, wxID_ANY, _L("Group"));
         content_sizer->Add(label_group);
-        content_sizer->Add(combo_groups, 0, wxBOTTOM, 2*VERT_SPACING);        
+        content_sizer->Add(combo_groups, 0, wxBOTTOM, FromDIP(10));
         wxString recent_group = from_u8(app_config->get("recent", CONFIG_KEY_GROUP));
         if (! recent_group.empty())
             combo_groups->SetValue(recent_group);
@@ -525,7 +544,7 @@ void PrintHostSendDialog::init()
         // PrusaLink specific: User needs to choose a storage
         auto* label_group = new wxStaticText(this, wxID_ANY, _L("Upload to storage") + ":");
         content_sizer->Add(label_group);
-        content_sizer->Add(combo_storage, 0, wxBOTTOM, 2 * VERT_SPACING);
+        content_sizer->Add(combo_storage, 0, wxBOTTOM, FromDIP(10));
         combo_storage->SetValue(storage_names.front());
         wxString recent_storage = from_u8(app_config->get("recent", CONFIG_KEY_STORAGE));
         if (!recent_storage.empty())
@@ -556,14 +575,18 @@ void PrintHostSendDialog::init()
         m_switch_to_device_tab = e.IsChecked();
         e.Skip();
     });
-    checkbox_sizer->Add(checkbox, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
+    checkbox_sizer->Add(checkbox, 0, wxTOP | wxBOTTOM | wxALIGN_CENTER_VERTICAL, FromDIP(2));
 
     auto checkbox_text = new wxStaticText(this, wxID_ANY, _L("Switch to Device tab after upload."), wxDefaultPosition, wxDefaultSize, 0);
-    checkbox_sizer->Add(checkbox_text, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
+    checkbox_sizer->Add(checkbox_text, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(4));
     checkbox_text->SetFont(::Label::Body_13);
     checkbox_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
     content_sizer->Add(checkbox_sizer);
-    content_sizer->AddSpacer(VERT_SPACING);
+
+    if (m_box_mapping)
+        content_sizer->Add(m_box_mapping, 0, wxEXPAND | wxTOP, FromDIP(12));
+    if (m_print_options)
+        content_sizer->Add(m_print_options, 0, wxEXPAND | wxTOP, FromDIP(12));
 
     if (size_t extension_start = recent_path.find_last_of('.'); extension_start != std::string::npos)
         m_valid_suffix = recent_path.substr(extension_start);
@@ -597,8 +620,19 @@ void PrintHostSendDialog::init()
     // }
 
     if (post_actions.has(PrintHostPostUploadAction::StartPrint)) {
-        auto* btn_print = add_button(wxID_YES, false, _L("Upload and Print"));
+        auto* btn_print = add_button(wxID_YES, false, m_browser_confirmation ?
+            _L("Upload and review in Errant3D") : _L("Upload and Print"));
+        if (m_box_mapping) {
+            btn_print->Enable(m_box_mapping->ready_to_print());
+            m_box_mapping->Bind(wxEVT_BOX_PRINT_MAPPING_CHANGED, [this, btn_print](wxCommandEvent&) {
+                btn_print->Enable(m_box_mapping->ready_to_print());
+                Layout();
+                Fit();
+            });
+        }
         btn_print->Bind(wxEVT_BUTTON, [this, validate_path](wxCommandEvent&) {
+            if (m_box_mapping && !m_box_mapping->ready_to_print())
+                return;
             if (validate_path(txt_filename->GetValue())) {
                 post_upload_action = PrintHostPostUploadAction::StartPrint;
                 EndDialog(wxID_OK);
@@ -649,6 +683,28 @@ fs::path PrintHostSendDialog::filename() const
 PrintHostPostUploadAction PrintHostSendDialog::post_action() const
 {
     return post_upload_action;
+}
+
+std::map<std::string, std::string> PrintHostSendDialog::extendedInfo() const
+{
+    std::map<std::string, std::string> info;
+    if (post_upload_action != PrintHostPostUploadAction::StartPrint)
+        return info;
+    // Empty when the printer has no Box mapping support: that is an ordinary start.
+    if (m_box_mapping)
+        if (const std::string mapping = m_box_mapping->serialized_mapping(); !mapping.empty())
+            info["box_mapping"] = mapping;
+    if (m_box_mapping && m_box_mapping->disconnected())
+        info["box_disconnected"] = "1";
+    // Only what was changed from the printer's own settings.
+    if (m_print_options) {
+        const PrintStartChoices choices = m_print_options->choices();
+        if (!choices.print_options.empty())
+            info["print_options"] = choices.print_options;
+        if (choices.soak_once)
+            info["heat_soak"] = std::to_string(*choices.soak_once);
+    }
+    return info;
 }
 
 std::string PrintHostSendDialog::group() const
@@ -1390,7 +1446,7 @@ size_t PrintHostQueueDialog::job_count() const
 PrintHostQueueDialog::JobInfo PrintHostQueueDialog::job_info(size_t row) const
 {
     // In JobState order.
-    static const char *const state_names[] = {"queued", "uploading", "error", "cancelling", "cancelled", "completed"};
+    static const char *const state_names[] = {"queued", "uploading", "error", "cancelling", "cancelled", "completed", "starting", "awaiting_confirmation"};
     JobInfo info;
     const auto state = static_cast<JobState>(job_list->GetItemData(job_list->RowToItem(int(row))));
     info.state       = state_names[state];
@@ -1443,6 +1499,8 @@ void PrintHostQueueDialog::set_state(int idx, JobState state)
         case ST_CANCELLING: job_list->SetValue(_L("Canceling"), idx, COL_STATUS); break;
         case ST_CANCELLED:  job_list->SetValue(_L("Canceled"), idx, COL_STATUS); break;
         case ST_COMPLETED:  job_list->SetValue(_L("Completed"), idx, COL_STATUS); break;
+        case ST_STARTING:   job_list->SetValue(_L("Starting print"), idx, COL_STATUS); break;
+        case ST_AWAITING_CONFIRMATION: job_list->SetValue(_L("Awaiting browser confirmation"), idx, COL_STATUS); break;
     }
     // This might be ambigous call, but user data needs to be saved time to time
     save_user_data(UDT_SIZE | UDT_POSITION | UDT_COLS);
@@ -1466,10 +1524,12 @@ void PrintHostQueueDialog::on_progress(Event &evt)
     wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
 
     if (evt.progress < 100) {
-        set_state(evt.job_id, ST_PROGRESS);
+        if (get_state(evt.job_id) != ST_STARTING)
+            set_state(evt.job_id, ST_PROGRESS);
         job_list->SetValue(wxVariant(evt.progress), evt.job_id, COL_PROGRESS);
     } else {
-        set_state(evt.job_id, ST_COMPLETED);
+        if (get_state(evt.job_id) != ST_AWAITING_CONFIRMATION)
+            set_state(evt.job_id, ST_COMPLETED);
         job_list->SetValue(wxVariant(100), evt.job_id, COL_PROGRESS);
     }
 
@@ -1521,6 +1581,20 @@ void PrintHostQueueDialog::on_cancel(Event &evt)
 
 void PrintHostQueueDialog::on_info(Event& evt)
 {
+    if (evt.tag == "awaiting_confirmation") {
+        wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
+        set_state(evt.job_id, ST_AWAITING_CONFIRMATION);
+        wxGetApp().notification_manager()->push_notification(into_u8(evt.status));
+        on_list_select();
+        return;
+    }
+    if (evt.tag == "starting") {
+        wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
+        set_state(evt.job_id, ST_STARTING);
+        wxGetApp().notification_manager()->upload_job_notification_starting(evt.job_id + 1);
+        on_list_select();
+        return;
+    }
     /*
     wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
     
@@ -1552,7 +1626,7 @@ void PrintHostQueueDialog::get_active_jobs(std::vector<std::pair<std::string, st
         auto item = job_list->RowToItem(i);
         auto data = job_list->GetItemData(item);
         JobState st = static_cast<JobState>(data);
-        if(st == JobState::ST_NEW || st == JobState::ST_PROGRESS)
+        if(st == JobState::ST_NEW || st == JobState::ST_PROGRESS || st == JobState::ST_STARTING)
             ret.emplace_back(upload_names[i]);       
     }
 }

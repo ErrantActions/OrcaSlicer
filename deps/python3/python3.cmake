@@ -34,7 +34,9 @@ if(WIN32)
         endif()
         set(_python_host_dir "${CMAKE_CURRENT_BINARY_DIR}/dep_python3_host-prefix/src/dep_python3_host")
         ExternalProject_Add(dep_python3_host
-            URL "https://api.nuget.org/v3-flatcontainer/${_python_host_package}/${_python_host_version}/${_python_host_package}.${_python_host_version}.nupkg"
+            URL
+                "https://api.nuget.org/v3-flatcontainer/${_python_host_package}/${_python_host_version}/${_python_host_package}.${_python_host_version}.nupkg"
+                "https://www.nuget.org/api/v2/package/${_python_host_package}/${_python_host_version}"
             URL_HASH SHA256=${_python_host_sha256}
             DOWNLOAD_DIR ${DEP_DOWNLOAD_DIR}/python3
             # Renames the .nupkg to .zip so ExternalProject extracts it.
@@ -166,12 +168,18 @@ if(WIN32)
     set(_conf_cmd
         ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/python3-msbuild.rsp" <SOURCE_DIR>/PCbuild/msbuild.rsp
     )
+    set(_python_parallel_args "")
+    if("$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$")
+        # PCbuild defaults to unrestricted /m, independently of CMake's limit.
+        set(_python_parallel_args -M "/m:$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
+    endif()
     set(_build_cmd
         ${CMAKE_COMMAND} -E env ${_python_env_args}
         cmd /c PCbuild\\build.bat
             -p ${_python_pcbuild_platform}
             -c ${_python_pcbuild_config}
             --no-tkinter
+            ${_python_parallel_args}
     )
     set(_install_cmd
         ${CMAKE_COMMAND}

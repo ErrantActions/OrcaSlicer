@@ -1273,7 +1273,7 @@ void register_view_tools(CommandCatalog& catalog)
         {"help_network_test", L("Open Network Test"), L("Help"), "", "network_test", "Open the network test dialog."},
         {"help_troubleshoot", L("Troubleshoot Center"), L("Help"), "", "troubleshoot", "Open the troubleshooting center."},
         {"help_tip_of_the_day", L("Show Tip of the Day"), L("Help"), "info", "tip_of_the_day", "Show a tip of the day."},
-        {"help_about", L("About OrcaSlicer"), L("Help"), "OrcaSlicer_gradient_circle", "about", "Show the About dialog."},
+        {"help_about", L("About Errant3D"), L("Help"), "Errant3D", "about", "Show the About dialog."},
     };
     std::vector<std::string> windows;
     json                     window_actions = json::array();

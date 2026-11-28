@@ -619,11 +619,11 @@ std::string PluginManager::get_storage_dir(const std::string& plugin_key) const
         return local_storage_dir.string();
     }
 
-    auto agent = m_cloud_service.get_cloud_agent();
-    if (!agent)
-        throw std::runtime_error("Cloud plugin storage is unavailable before networking is initialized");
-
-    const std::string user_id = agent->get_user_id();
+    std::string user_id;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        user_id = m_cloud_user_id;
+    }
     if (user_id.empty())
         throw std::runtime_error("Cloud plugin storage is unavailable without a logged-in user");
 
@@ -1639,18 +1639,39 @@ void PluginManager::run_on_capability_unload_callbacks(const PluginCapabilityId&
 
 void PluginManager::set_cloud_user(const std::string& user_id)
 {
+    const auto& root_user = user_id;
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        changed = m_cloud_user_id != root_user;
+        if (changed) ++m_cloud_generation;
+    }
+    if (changed) {
+        std::vector<std::pair<boost::filesystem::path, bool>> activation;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const auto& plugin : m_plugins)
+                if (plugin.descriptor.is_cloud_plugin() && !plugin.descriptor.plugin_root.empty())
+                    activation.emplace_back(plugin.descriptor.plugin_root, plugin.descriptor.enabled);
+        }
+        unload_cloud_plugins();
+        clear_cloud_plugin_metadata();
+        std::lock_guard<std::mutex> state_lock(install_state_mutex());
+        for (const auto& [root, enabled] : activation) {
+            PluginInstallState state;
+            if (read_install_state_status(root, state) == InstallStateReadStatus::Readable) {
+                state.enabled = enabled;
+                write_install_state(root, state);
+            }
+        }
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_cloud_user_id = user_id;
+    m_cloud_user_id = root_user;
 }
 
 void PluginManager::sync_cloud_user_from_agent()
 {
-    // Ensure cloud plugins install to _subscribed/<user_id>/, matching the signed-in session.
-    if (auto agent = m_cloud_service.get_cloud_agent()) {
-        const std::string user_id = agent->get_user_id();
-        if (!user_id.empty())
-            set_cloud_user(user_id);
-    }
+    set_cloud_user(Errant3D::Community::account_namespace());
 }
 
 // ── Errors ──────────────────────────────────────────────────────────────────────────────────
@@ -1780,7 +1801,7 @@ const char* const CLOUD_PLUGIN_NOT_FOUND_ERROR = "Plugin was not found in the cl
 
 } // namespace
 
-void PluginManager::update_cloud_metadata(const std::vector<PluginDescriptor>& cloud_list)
+void PluginManager::update_cloud_metadata(const std::vector<PluginDescriptor>& cloud_list, size_t expected_generation)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
 
@@ -1788,11 +1809,18 @@ void PluginManager::update_cloud_metadata(const std::vector<PluginDescriptor>& c
     // pointers the loop is holding.
     std::vector<PluginDescriptor> new_entries;
 
+    if (expected_generation != 0 && m_cloud_generation != expected_generation) return;
     for (const PluginDescriptor& cloud_entry : cloud_list) {
         const std::string cloud_uuid = cloud_entry.cloud_uuid();
         const std::string cloud_key  = cloud_entry.plugin_key;
         if (cloud_uuid.empty()) {
             BOOST_LOG_TRIVIAL(warning) << "Skipping cloud plugin record without UUID";
+            continue;
+        }
+        if (std::any_of(m_plugins.begin(), m_plugins.end(), [&cloud_key](const Plugin& plugin) {
+                return !plugin.descriptor.is_cloud_plugin() && plugin.descriptor.plugin_key == cloud_key;
+            })) {
+            BOOST_LOG_TRIVIAL(warning) << "Community plugin identity conflicts with a local plugin";
             continue;
         }
 
@@ -1890,9 +1918,24 @@ void PluginManager::fetch_plugins_from_cloud(std::vector<std::string>* out_not_f
     if (!m_cloud_service.can_fetch_cloud_plugins())
         return;
 
+    const auto account = Errant3D::Community::account_namespace();
+    size_t generation;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_cloud_user_id != account) return;
+        generation = m_cloud_generation;
+    }
+
     std::vector<PluginDescriptor> cloud_list{};
     std::vector<std::string> not_found{}, unauthorized{};
     const bool cloud_fetch_succeeded = m_cloud_service.fetch_manifests_into_descriptors(cloud_list, not_found, unauthorized);
+    if (Errant3D::Community::account_namespace() != account)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_cloud_user_id != account || m_cloud_generation != generation)
+            return;
+    }
     if (!cloud_fetch_succeeded) {
         if (wxTheApp != nullptr) {
             GUI::wxGetApp().CallAfter([] {
@@ -1909,10 +1952,11 @@ void PluginManager::fetch_plugins_from_cloud(std::vector<std::string>* out_not_f
     }
 
     if (cloud_fetch_succeeded)
-        update_cloud_metadata(cloud_list);
+        update_cloud_metadata(cloud_list, generation);
 
     if (cloud_fetch_succeeded) {
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_cloud_user_id != account || m_cloud_generation != generation) return;
 
         // Clear the previous cloud verdicts before re-applying the fresh ones.
         for (Plugin& plugin : m_plugins) {
@@ -1957,6 +2001,11 @@ void PluginManager::fetch_plugins_from_cloud(std::vector<std::string>* out_not_f
         }
     }
 
+    if (cloud_fetch_succeeded) {
+        try { m_cloud_service.retry_install_receipts(get_plugin_descriptors(true)); }
+        catch (...) { BOOST_LOG_TRIVIAL(warning) << "Errant3D installation receipts remain queued"; }
+    }
+
     // A successful fetch is the only point where update availability is authoritative. Publish
     // one aggregate notice after the orphan/unauthorized verdicts above so a plugin the user can
     // no longer act on is not advertised. The check is repeated when the callback runs, keeping
@@ -1995,7 +2044,14 @@ void PluginManager::fetch_plugins_from_cloud(std::vector<std::string>* out_not_f
             if (notifications == nullptr ||
                 notifications->has_notification_of_type(GUI::NotificationType::OrcaCloudPluginUpdateAvailable))
                 return;
-            notifications->push_notification(GUI::NotificationType::OrcaCloudPluginUpdateAvailable);
+            notifications->push_notification(GUI::NotificationType::OrcaCloudPluginUpdateAvailable,
+                GUI::NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                _u8L("Updates are available for your Errant3D plugins."), _u8L("More"), [](wxEvtHandler*) {
+                    GUI::wxGetApp().CallAfter([] {
+                        if (!GUI::wxGetApp().is_closing()) GUI::wxGetApp().open_plugins_dialog();
+                    });
+                    return true;
+                });
         };
         if (wxTheApp == nullptr || wxIsMainThread())
             push_update_notification();
@@ -2021,7 +2077,7 @@ bool PluginManager::subscribe_and_install_cloud_plugin(const std::string& plugin
         return false;
     }
     if (!m_cloud_service.can_fetch_cloud_plugins()) {
-        error = _u8L("Sign in to OrcaCloud to install this plugin.");
+        error = _u8L("Link an Errant3D account to install this plugin.");
         return false;
     }
 
@@ -2039,7 +2095,7 @@ bool PluginManager::subscribe_and_install_cloud_plugin(const std::string& plugin
         fetch_plugins_from_cloud();
         found = try_get_plugin_descriptor(plugin_key, descriptor) && descriptor.is_cloud_plugin();
         if (!found) {
-            error = _u8L("Subscribed cloud plugin was not returned by OrcaCloud.");
+            error = _u8L("Subscribed cloud plugin was not returned by Errant3D.");
             return false;
         }
     }
@@ -2151,11 +2207,24 @@ bool PluginManager::download_and_install_cloud_plugin(const std::string& plugin_
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << error;
         return false;
     }
+    ScopeGuard remove_download([&download] {
+        boost::system::error_code ec;
+        boost::filesystem::remove(download.package_path, ec);
+    });
 
-    // Ensure cloud plugins install to _subscribed/<user_id>/
-    sync_cloud_user_from_agent();
-
-    return install_cloud_plugin_package(plugin_key, requested_version, download.package_path, descriptor, nullptr, error);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_cloud_user_id != download.account_namespace) {
+            boost::system::error_code ec;
+            boost::filesystem::remove(download.package_path, ec);
+            error = "The Errant3D account changed during the plugin download";
+            return false;
+        }
+    }
+    if (!install_cloud_plugin_package(plugin_key, descriptor.version, download.package_path, descriptor,
+                                      &download.account_namespace, error))
+        return false;
+    return m_cloud_service.acknowledge_install(download, error);
 }
 
 void PluginManager::restore_plugin_state_after_failed_update(const PluginDescriptor& previous,
@@ -2291,7 +2360,7 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
         update_cloud_user = m_cloud_user_id;
     }
     if (update_cloud_user.empty()) {
-        error = _u8L("Sign in to OrcaCloud to update this plugin.");
+        error = _u8L("Link an Errant3D account to update this plugin.");
         set_plugin_error(plugin_key, error);
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << error;
         return false;
@@ -2307,6 +2376,10 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << error;
         return false;
     }
+    ScopeGuard remove_download([&download] {
+        boost::system::error_code ec;
+        boost::filesystem::remove(download.package_path, ec);
+    });
 
     // Re-read after the download: a capability may have been toggled while it ran, and the plugin
     // may have been removed or replaced. This snapshot is what the update preserves.
@@ -2356,7 +2429,7 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
     bool account_changed = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        account_changed = m_cloud_user_id != update_cloud_user;
+        account_changed = m_cloud_user_id != update_cloud_user || download.account_namespace != update_cloud_user;
     }
     if (account_changed) {
         error = _u8L("The cloud account changed while the plugin was updating. Please try again.");
@@ -2426,6 +2499,7 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
                         : boost::filesystem::is_directory(boost::filesystem::path(previous.plugin_root), exists_ec);
                 previous_package_usable = !exists_ec && old_package_present;
             }
+
         }
 
         if (had_local_package && previous_package_usable)
@@ -2461,6 +2535,9 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << error;
         return false;
     }
+
+    std::string receipt_error;
+    m_cloud_service.acknowledge_install(download, receipt_error);
 
     // The installer committed the replacement with the preserved activation and capability state
     // and every permission cleared, so the new package is ready to load.
@@ -2506,6 +2583,10 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
     }
 
     remove_stale_old_package();
+    if (!receipt_error.empty()) {
+        error = std::move(receipt_error);
+        return false;
+    }
     return true;
 }
 

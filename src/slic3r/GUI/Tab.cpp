@@ -7845,7 +7845,7 @@ bool Tab::select_preset(
                 for (const Preset &preset : filament_presets) {
                     wxGetApp().delete_preset_from_cloud(preset);
                     BOOST_LOG_TRIVIAL(info) << "delete filament preset = " << preset.name << ", setting_id = " << preset.setting_id;
-                    preset_bundle->filaments.delete_preset(preset.name);
+                    preset_bundle->filaments.delete_preset(preset.name, false, true);
                 }
 
                 for (const Preset &preset : process_presets) {

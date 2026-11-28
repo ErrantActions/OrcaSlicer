@@ -471,6 +471,8 @@ void bind_python_api(pybind11::module_& m)
                "\"printer\", \"sla_print\" or \"sla_material\".")
         .value("PresetSaved", LifecycleEvent::PresetSaved,
                "A preset was saved; name is the preset name and msg is \"new\" or \"overwrite\".")
+        .value("PresetDeleted", LifecycleEvent::PresetDeleted,
+               "A user explicitly deleted a saved preset; name is its name and source its preset type.")
         .value("PrintStateChanged", LifecycleEvent::PrintStateChanged,
                "A printer's print status changed; name is the device id and msg the new status.")
         .value("DeviceOnline", LifecycleEvent::DeviceOnline, "A printer came online; name is its device id.")

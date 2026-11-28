@@ -897,7 +897,7 @@ void WebViewPanel::SendCloudProvidersInfo()
     if (!app_config->get_hide_login_side_panel()) {
         auto providers = app_config->get_cloud_providers();
         for (const auto& p : providers) {
-            provider_array.push_back(p);
+            provider_array.push_back(p == ORCA_CLOUD_PROVIDER ? "errant3d" : p);
         }
     }
 

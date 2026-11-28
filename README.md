@@ -1,3 +1,20 @@
+## Errant3D fork
+
+The primary desktop Home account uses Errant3D's browser-approved account link,
+not an Orca Cloud login. The default server is
+[print.errantactions.com](https://print.errantactions.com); change it in the
+Errant3D account dialog for another deployment. Desktop tokens stay in the
+operating system credential store and are not passed to the Home page.
+Optional Bambu Cloud login remains separate for Bambu printer communication.
+
+Currently, Errant3D sync supports saved private **filament** presets, including
+the **File > Sync Presets** action. Printer/process sync, shared bundles,
+community subscriptions and a hosted plugin catalog are not yet implemented.
+These are additional Orca Cloud parity work, not features provided by rebranding.
+The cloud dashboard opens in your browser, which uses its own Errant3D web session.
+
+Upstream project information and licensing follow below.
+
 <div align="center">
 
 <picture>

@@ -111,9 +111,9 @@ function HandleStudio( pVal )
 	
 	if (strCmd == "get_recent_projects") {
     ShowRecentFileList(pVal["response"]);
-  } else if (strCmd == "orca_userlogin") {
+  } else if (strCmd == "errant3d_userlogin") {
     SetOrcaLoginInfo(pVal["data"]["avatar"], pVal["data"]["name"], pVal["data"]["account"]);
-  } else if (strCmd == "orca_useroffline") {
+  } else if (strCmd == "errant3d_useroffline") {
     SetOrcaUserOffline();
   } else if (strCmd == "studio_bambu_userlogin") {
     SetBambuLoginInfo(pVal["data"]["avatar"], pVal["data"]["name"]);
@@ -135,7 +135,7 @@ function HandleStudio( pVal )
       $("#BambuCloudSection").hide();
     }
 
-    if (providers.indexOf("orca") >= 0) {
+    if (providers.indexOf("errant3d") >= 0) {
       $("#LeftBoard").show();
     } else {
       $("#LeftBoard").hide();
@@ -184,8 +184,7 @@ function SetCloudMode( bOn )
 
 function GotoCloud()
 {
-	SetCloudMode(true);
-	SendSimpleCommand("homepage_open_cloud");
+	SendSimpleCommand("homepage_open_errant3d");
 }
 
 function GotoMenu( strMenu )
@@ -221,7 +220,7 @@ function GotoMenu( strMenu )
 /*----Everything that differs between the two cloud providers lives here----*/
 var AccountRows = {
   orca:  { row: "#OrcaAccount",  name: "#UserName",      avatar: "#UserAvatarIcon",  dot: null,
-           loginCmd: "homepage_orca_login_or_register",  logoutCmd: "homepage_orca_logout" },
+           loginCmd: "homepage_errant3d_login_or_register",  logoutCmd: "homepage_errant3d_logout" },
   bambu: { row: "#BambuAccount", name: "#BambuUserName", avatar: "#BambuAvatarIcon", dot: "#BambuStatusDot",
            loginCmd: "homepage_bambu_login_or_register", logoutCmd: "homepage_bambu_logout" }
 };
@@ -422,7 +421,7 @@ function SendMsg_GetLoginInfo()
 {
 	var tSend={};
 	tSend['sequence_id']=Math.round(new Date() / 1000);
-	tSend['command']="get_login_info";
+	tSend['command']="get_errant3d_login_info";
 	
 	SendWXMessage( JSON.stringify(tSend) );	
 }

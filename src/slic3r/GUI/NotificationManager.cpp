@@ -1675,8 +1675,9 @@ void NotificationManager::PrintHostUploadNotification::set_percentage(float perc
 	} else if (percent < 0.0f) {
 		error();
 	} else {
-		m_uj_state = UploadJobState::PB_PROGRESS;
-		m_has_cancel_button = true;
+		if (m_uj_state != UploadJobState::PB_STARTING)
+			m_uj_state = UploadJobState::PB_PROGRESS;
+		m_has_cancel_button = m_uj_state != UploadJobState::PB_STARTING;
 	}
 }
 void NotificationManager::PrintHostUploadNotification::render_bar(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
@@ -1704,6 +1705,11 @@ void NotificationManager::PrintHostUploadNotification::render_bar(ImGuiWrapper& 
 		break;
 	case Slic3r::GUI::NotificationManager::PrintHostUploadNotification::UploadJobState::PB_COMPLETED:
 		text = _u8L("COMPLETED");
+		ImGui::SetCursorPosX(m_left_indentation);
+		ImGui::SetCursorPosY(win_size_y / 2 + win_size_y / 6 - (m_multiline ? m_line_height / 4 : m_line_height / 2));
+		break;
+	case Slic3r::GUI::NotificationManager::PrintHostUploadNotification::UploadJobState::PB_STARTING:
+		text = _u8L("Starting print");
 		ImGui::SetCursorPosX(m_left_indentation);
 		ImGui::SetCursorPosY(win_size_y / 2 + win_size_y / 6 - (m_multiline ? m_line_height / 4 : m_line_height / 2));
 		break;
@@ -2714,6 +2720,19 @@ void NotificationManager::upload_job_notification_show_canceled(int id, const st
 			PrintHostUploadNotification* phun = dynamic_cast<PrintHostUploadNotification*>(notification.get());
 			if (phun->compare_job_id(id)) {
 				phun->cancel();
+				wxGetApp().plater()->get_current_canvas3D()->schedule_extra_frame(0);
+				break;
+			}
+		}
+	}
+}
+void NotificationManager::upload_job_notification_starting(int id)
+{
+	for (std::unique_ptr<PopNotification>& notification : m_pop_notifications) {
+		if (notification->get_type() == NotificationType::PrintHostUpload) {
+			auto* upload = dynamic_cast<PrintHostUploadNotification*>(notification.get());
+			if (upload->compare_job_id(id)) {
+				upload->starting();
 				wxGetApp().plater()->get_current_canvas3D()->schedule_extra_frame(0);
 				break;
 			}

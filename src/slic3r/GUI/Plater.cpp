@@ -195,6 +195,7 @@
 #include "libslic3r/CSGMesh/PerformCSGMeshBooleans.hpp"
 
 #include "GUI.hpp"
+#include "BoxPrintMappingDialog.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Lazy.hpp"
@@ -209,6 +210,7 @@
 #include "GUI_Factories.hpp"
 #include "wxExtensions.hpp"
 #include "../Utils/PrintHost.hpp"
+#include "../Utils/Moonraker.hpp"
 #include "MainFrame.hpp"
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
@@ -6169,7 +6171,12 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
         std::optional<FilamentBaseInfo> info;
         if (wxGetApp().preset_bundle) {
-            info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
+            std::string metadata_id = tray.setting_id;
+            if (const Preset* preset = wxGetApp().preset_bundle->filaments.find_preset(tray.setting_id, false);
+                preset && preset->is_visible && preset->is_compatible) {
+                metadata_id = preset->filament_id;
+            }
+            info = wxGetApp().preset_bundle->get_filament_by_filament_id(metadata_id);
         }
         tray_config.set_key_value("filament_is_support", new ConfigOptionBools{ info.has_value() ? info->is_support : false});
         for (int i = 0; i < tray.cols.size(); ++i) {
@@ -15073,7 +15080,7 @@ void Plater::priv::set_project_name(const wxString& project_name)
     if (!m_project_name.IsEmpty())
         wxGetApp().mainframe->update_title_colour_after_set_title();
 #else
-    wxGetApp().mainframe->SetTitle(m_project_name + " - OrcaSlicer");
+    wxGetApp().mainframe->SetTitle(m_project_name + " - " + SLIC3R_APP_NAME);
     wxGetApp().mainframe->topbar()->SetTitle(m_project_name);
 #endif
 }
@@ -15093,7 +15100,7 @@ void Plater::priv::update_title_dirty_status()
     wxGetApp().mainframe->SetTitle(title);
     wxGetApp().mainframe->update_title_colour_after_set_title();
 #else
-    wxGetApp().mainframe->SetTitle(title + " - OrcaSlicer");
+    wxGetApp().mainframe->SetTitle(title + " - " + SLIC3R_APP_NAME);
     wxGetApp().mainframe->topbar()->SetTitle(title);
 #endif    
 }
@@ -22063,6 +22070,20 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
                                                          storage_paths, storage_names, config->get_bool("open_device_tab_post_upload"));
         }
 
+        if (host_type == htMoonraker) {
+            wxString plate_error;
+            if (use_3mf || resolved_plate_idx != get_partplate_list().get_curr_plate_index())
+                plate_error = _L("Box print mapping requires the current plate as a G-code file. Select the plate you want to print and disable Use 3MF before printing.");
+
+            const DynamicPrintConfig sliced_config = wxGetApp().preset_bundle->full_config();
+            PartPlate* selected_plate = resolved_plate_idx >= 0 ? get_partplate_list().get_plate(resolved_plate_idx) : nullptr;
+            // The dialog opens immediately; the panel checks Box support in the background.
+            pDlg->set_box_print_mapping(static_cast<const Moonraker&>(*upload_job.printhost),
+                                        collect_box_print_tools(selected_plate, sliced_config), plate_error);
+            pDlg->set_print_options(static_cast<const Moonraker&>(*upload_job.printhost));
+        }
+
+        pDlg->set_browser_confirmation(host_type == htErrant3D);
         pDlg->init();
         if (pDlg->ShowModal() != wxID_OK) {
             return;

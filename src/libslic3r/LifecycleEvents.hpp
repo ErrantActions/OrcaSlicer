@@ -61,6 +61,8 @@ namespace Slic3r
         PrintJobFinished,
         SendJobStarted,
         SendJobFinished,
+        // Appended to preserve the numeric values exposed to existing plugins.
+        PresetDeleted,
     };
 
     // Scoped so callers must qualify (LifecycleEvtCode::Error, not ERROR) -- ERROR/OK collide with
@@ -138,6 +140,7 @@ namespace Slic3r
 
         case LifecycleEvent::PresetSelected: return "PresetSelected";
         case LifecycleEvent::PresetSaved: return "PresetSaved";
+        case LifecycleEvent::PresetDeleted: return "PresetDeleted";
         case LifecycleEvent::PrintStateChanged: return "PrintStateChanged";
 
         case LifecycleEvent::DeviceOnline: return "DeviceOnline";
@@ -188,6 +191,12 @@ namespace Slic3r
         return state;
     }
 
+    inline LifecycleHookState& native_lifecycle_hook_state()
+    {
+        static LifecycleHookState state;
+        return state;
+    }
+
     class LifecycleDispatchGuard
     {
     public:
@@ -215,9 +224,8 @@ namespace Slic3r
     // This is used during plugin shutdown so plugin code cannot be unloaded while a lifecycle
     // callback is still executing. The empty-function path must not be called from inside the
     // lifecycle callback itself.
-    inline void set_lifecycle_hook_fn(LifecycleHookFn fn)
+    inline void set_lifecycle_hook_state(detail::LifecycleHookState& state, LifecycleHookFn fn)
     {
-        detail::LifecycleHookState& state = detail::lifecycle_hook_state();
         if (fn) {
             std::lock_guard<std::mutex> lock(state.mutex);
             state.fn        = std::move(fn);
@@ -231,9 +239,20 @@ namespace Slic3r
         state.cv.wait(lock, [&state] { return state.active_dispatches == 0; });
     }
 
-    inline void fire_lifecycle_event(LifecycleEvent event, const LifecycleEventContext& ctx)
+    inline void set_lifecycle_hook_fn(LifecycleHookFn fn)
     {
-        detail::LifecycleHookState& state = detail::lifecycle_hook_state();
+        set_lifecycle_hook_state(detail::lifecycle_hook_state(), std::move(fn));
+    }
+
+    // Independent of the Python dispatcher: installing native observers never replaces plugins.
+    inline void set_native_lifecycle_hook_fn(LifecycleHookFn fn)
+    {
+        set_lifecycle_hook_state(detail::native_lifecycle_hook_state(), std::move(fn));
+    }
+
+    inline void dispatch_lifecycle_event(detail::LifecycleHookState& state, LifecycleEvent event,
+                                         const LifecycleEventContext& ctx)
+    {
         LifecycleHookFn             fn;
         {
             std::lock_guard<std::mutex> lock(state.mutex);
@@ -245,5 +264,11 @@ namespace Slic3r
 
         detail::LifecycleDispatchGuard guard(state);
         fn(event, ctx);
+    }
+
+    inline void fire_lifecycle_event(LifecycleEvent event, const LifecycleEventContext& ctx)
+    {
+        dispatch_lifecycle_event(detail::native_lifecycle_hook_state(), event, ctx);
+        dispatch_lifecycle_event(detail::lifecycle_hook_state(), event, ctx);
     }
 }

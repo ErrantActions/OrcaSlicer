@@ -725,7 +725,7 @@ public:
     // Delete the current preset, activate the first visible preset.
     // returns true if the preset was deleted successfully.
     // When force=true, bypasses the can_overwrite() check (used for bundle preset cleanup).
-    bool            delete_preset(const std::string& name, bool force = false);
+    bool            delete_preset(const std::string& name, bool force = false, bool user_initiated = false);
 
     // Verify and correct the sync metadata for the preset to ensure proper cloud synchronization.
     void check_and_fix_syncinfo(Preset& preset, const std::string& user_id);

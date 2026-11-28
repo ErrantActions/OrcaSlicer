@@ -662,9 +662,10 @@ TEST_CASE("wayland_socket_available uses WAYLAND_SOCKET instead of the socket fi
 #endif
 
 #ifdef __linux__
-TEST_CASE("default_data_dir is the XDG config dir without a portable data_dir folder", "[utils]") {
+TEST_CASE("default_data_dir uses the product's independent XDG config directory", "[Utils]") {
     ScopedEnvVar xdg("XDG_CONFIG_HOME", "/tmp/xdg-test");
     // A data_dir folder next to the test binary would make it a portable install; none is expected.
-    CHECK(Slic3r::default_data_dir() == "/tmp/xdg-test/" SLIC3R_APP_KEY);
+    CHECK(Slic3r::default_data_dir() == "/tmp/xdg-test/" SLIC3R_APP_NAME);
+    CHECK(Slic3r::default_data_dir() != "/tmp/xdg-test/OrcaSlicer");
 }
 #endif
